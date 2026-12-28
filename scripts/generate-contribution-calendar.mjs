@@ -1,182 +1,64 @@
-function createSvg(weeks, totalContributions) {
-  const blockSize = 13;
-  const blockGap = 4;
+import { writeFile } from "node:fs/promises";
 
-  const headerHeight = 92;
-  const weekdayLabelWidth = 30;
+const username = "Pabasara-Ranasinghe";
+const COLORS = {
+  NONE: "#F6D8BD",
+  FIRST_QUARTILE: "#F39399",
+  SECOND_QUARTILE: "#CF4173",
+  THIRD_QUARTILE: "#A83A5D",
+  FOURTH_QUARTILE: "#5D3140",
+};
 
-  const weekWidth = blockSize + blockGap;
-  const totalWeeks = weeks.length;
+const query = `query($login: String!) { user(login: $login) { contributionsCollection {
+  contributionCalendar { totalContributions
+    weeks { contributionDays { date weekday contributionLevel } } } } } }`;
 
-  const calendarWidth = weekdayLabelWidth + totalWeeks * weekWidth;
-  const calendarHeight = headerHeight + 7 * weekWidth;
-
-  const blocks = [];
-
-  /*
-   * Contribution squares
-   */
-  weeks.forEach((week, weekIndex) => {
-    week.contributionDays.forEach((day) => {
-      // Fix: Append Z to parse strictly in UTC
-      const date = new Date(`${day.date}T00:00:00Z`);
-
-      // Fix: Use UTC day calculation
-      const dayOfWeek = date.getUTCDay();
-
-      const x = weekdayLabelWidth + weekIndex * weekWidth;
-      const y = headerHeight + dayOfWeek * weekWidth;
-
-      const level = levelToNumber(day.contributionLevel);
-
-      blocks.push(`
-        <rect
-          x="${x}"
-          y="${y}"
-          width="${blockSize}"
-          height="${blockSize}"
-          rx="3"
-          fill="${COLORS[level]}"
-        />
-      `);
-    });
+async function fetchCalendar() {
+  const res = await fetch("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` },
+    body: JSON.stringify({ query, variables: { login: username } }),
   });
+  const body = await res.json();
+  if (!res.ok || body.errors) throw new Error(JSON.stringify(body));
+  return body.data.user.contributionsCollection.contributionCalendar;
+}
 
-  /*
-   * Month labels
-   */
-  const monthLabels = [];
-  let previousMonth = "";
-  let previousLabelX = -Infinity;
+const rect = (x, y, fill) =>
+  `  <rect x="${x}" y="${y}" width="16" height="16" rx="4" fill="${fill}"/>`;
+const text = (x, y, value, extra = "") =>
+  `  <text x="${x}" y="${y}"${extra}>${value}</text>`;
 
-  weeks.forEach((week, weekIndex) => {
-    const firstDay = week.contributionDays[0];
-    if (!firstDay) return;
-
-    // Fix: Parse month label date in UTC
-    const date = new Date(`${firstDay.date}T00:00:00Z`);
-
-    const month = date.toLocaleString("en-US", {
-      month: "short",
-      timeZone: "UTC",
-    });
-
-    const x = weekdayLabelWidth + weekIndex * weekWidth + 2;
-    const minimumSpacing = 38;
-
-    if (month !== previousMonth && x - previousLabelX >= minimumSpacing) {
-      monthLabels.push(`
-        <text
-          x="${x}"
-          y="${headerHeight - 10}"
-          font-size="11"
-          fill="#5D3140"
-        >
-          ${month}
-        </text>
-      `);
-
-      previousMonth = month;
-      previousLabelX = x;
-    }
-  });
-
-  /*
-   * Weekday labels
-   */
-  const weekdayLabels = [
-    { name: "Mon", index: 1 },
-    { name: "Wed", index: 3 },
-    { name: "Fri", index: 5 },
+function createSvg({ weeks, totalContributions }) {
+  const out = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1326" height="286" viewBox="0 0 1326 286" role="img" aria-label="GitHub contribution calendar for ${username}" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#000">`,
+    `  <rect x="2" y="2" width="1322" height="282" rx="22" fill="#FFFAF7" stroke="#F6D8BD"/>`,
   ];
 
-  const weekdayText = weekdayLabels
-    .map(
-      ({ name, index }) => `
-        <text
-          x="0"
-          y="${headerHeight + index * weekWidth + 10}"
-          font-size="10"
-          fill="#5D3140"
-        >
-          ${name}
-        </text>
-      `
-    )
-    .join("");
+  const months = weeks.map((w) =>
+    new Date(`${w.contributionDays[0].date}T00:00:00Z`)
+      .toLocaleString("en-US", { month: "short", timeZone: "UTC" }));
+  const changes = months.flatMap((m, i) => (i === 0 || m !== months[i - 1] ? [i] : []));
+  changes.forEach((i, n) => {
+    const tooClose = n + 1 < changes.length && changes[n + 1] - i < 3;
+    if (!tooClose && i <= weeks.length - 2) out.push(text(86 + i * 21.25, 57, months[i]));
+  });
 
-  /*
-   * Final SVG
-   */
-  return `
-<svg
-  xmlns="http://www.w3.org/2000/svg"
-  width="${calendarWidth}"
-  height="${calendarHeight}"
-  viewBox="0 0 ${calendarWidth} ${calendarHeight}"
-  role="img"
-  aria-label="GitHub contribution calendar for ${username}"
->
-  <rect
-    width="100%"
-    height="100%"
-    fill="#FFFAF7"
-    rx="18"
-  />
+  for (const [label, y] of [["Mon", 106], ["Wed", 149], ["Fri", 191]])
+    out.push(text(76, y, label, ' text-anchor="end"'));
 
-  <!-- Flower -->
-  <text
-    x="${calendarWidth / 2}"
-    y="24"
-    text-anchor="middle"
-    font-size="20"
-  >
-    🌸
-  </text>
+  weeks.forEach((week, i) => {
+    for (const day of week.contributionDays)
+      out.push(rect(86 + i * 21.25, Math.round(69 + day.weekday * 21.33), COLORS[day.contributionLevel]));
+  });
 
-  <!-- Title -->
-  <text
-    x="${calendarWidth / 2}"
-    y="47"
-    text-anchor="middle"
-    font-size="18"
-    font-weight="700"
-    fill="#5D3140"
-  >
-    GitHub Contributions
-  </text>
-
-  <!-- Subtitle -->
-  <text
-    x="${calendarWidth / 2}"
-    y="65"
-    text-anchor="middle"
-    font-size="11"
-    fill="#CF4173"
-  >
-    Pabasara Ranasinghe's coding activity
-  </text>
-
-  <!-- Total contributions -->
-  <text
-    x="${calendarWidth / 2}"
-    y="82"
-    text-anchor="middle"
-    font-size="10"
-    font-weight="600"
-    fill="#5D3140"
-  >
-    ${totalContributions.toLocaleString()} contributions in the last year
-  </text>
-
-  <!-- Month labels -->
-  ${monthLabels.join("")}
-
-  <!-- Weekday labels -->
-  ${weekdayText}
-
-  <!-- Contribution squares -->
-  ${blocks.join("")}
-</svg>
-`;
+  out.push(text(86, 242, `${totalContributions.toLocaleString("en-US")} contributions in the last year`));
+  out.push(text(1016, 242, "Less"));
+  Object.values(COLORS).forEach((fill, i) => out.push(rect(1059 + i * 20, 227, fill)));
+  out.push(text(1166, 242, "More"), "</svg>");
+  return out.join("\n") + "\n";
 }
+
+const calendar = await fetchCalendar();
+await writeFile("public/contribution-calendar.svg", createSvg(calendar));
+console.log(`Updated: ${calendar.totalContributions} contributions`);
